@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 
-import argparse
 import os
 import re
 import time
@@ -229,31 +228,6 @@ def collect_video(video, done):
     return "fail"
 
 
-def collect_from_file(done):
-    if not os.path.exists("bv.txt"):
-        print("找不到 bv.txt")
-        return
-
-    with open("bv.txt", encoding="utf-8") as f:
-        items = f.readlines()
-
-    total = len(items)
-    stats = {"success": 0, "fail": 0, "skip": 0}
-    current = 0
-
-    for item in items:
-        bv = extract_bv(item)
-        if not bv:
-            continue
-        current += 1
-        print("--------------------------------")
-        print("[%d/%d] %s" % (current, total, bv))
-        result = collect_video({"bvid": bv}, done)
-        stats[result] += 1
-        print_progress(stats, total)
-        time.sleep(SLEEP)
-
-
 def collect_from_followings(done):
     my_mid = get_my_mid()
     if not my_mid:
@@ -299,20 +273,9 @@ def print_progress(stats, total):
     )
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(description="B站批量收藏工具")
-    parser.add_argument(
-        "--source",
-        choices=["file", "followings"],
-        default="file",
-        help="file: 从 bv.txt 收藏；followings: 收藏关注UP主最近动态中的视频",
-    )
-    return parser.parse_args()
-
-
 def main():
     print("============================")
-    print(" B站批量收藏工具 ")
+    print(" B站关注UP主动态批量收藏工具 ")
     print("============================")
 
     if not get_csrf():
@@ -320,11 +283,7 @@ def main():
         return
 
     done = load_success()
-    args = parse_args()
-    if args.source == "followings":
-        collect_from_followings(done)
-    else:
-        collect_from_file(done)
+    collect_from_followings(done)
 
     print("\n============================")
     print("全部完成，任务结束")
