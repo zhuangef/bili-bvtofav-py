@@ -26,6 +26,48 @@ FAVORITE_FULL_KEYWORDS = (
 )
 
 
+API_RETRY_TIMES = 3
+API_RETRY_SLEEP = 2
+
+
+def parse_api_response(response):
+    try:
+        return response.json()
+    except ValueError as e:
+        content_type = response.headers.get("Content-Type", "")
+        preview = response.text.strip().replace("\n", " ")[:120]
+        return {
+            "code": -999,
+            "message": (
+                "接口返回的不是 JSON，可能是 Cookie 失效、访问过快或被风控拦截；"
+                "HTTP状态码: %s; Content-Type: %s; 原始错误: %s; 响应片段: %s"
+                % (response.status_code, content_type, e, preview or "<空响应>")
+            ),
+        }
+
+
+def request_api(method, url, **kwargs):
+    last_result = None
+    for attempt in range(1, API_RETRY_TIMES + 1):
+        try:
+            response = requests.request(method, url, **kwargs)
+            result = parse_api_response(response)
+        except requests.RequestException as e:
+            result = {"code": -999, "message": "网络请求失败: %s" % e}
+
+        last_result = result
+        if result.get("code") != -999 or attempt == API_RETRY_TIMES:
+            return result
+
+        print(
+            "接口请求异常，第%d/%d次重试: %s"
+            % (attempt, API_RETRY_TIMES, result.get("message"))
+        )
+        time.sleep(API_RETRY_SLEEP)
+
+    return last_result
+
+
 def get_csrf():
     m = re.search(r"bili_jct=([^;]+)", COOKIE)
     return m.group(1) if m else ""
@@ -42,32 +84,27 @@ def extract_bv(text):
 
 
 def get_video_info(bv):
-    try:
-        r = requests.get(
-            "https://api.bilibili.com/x/web-interface/view",
-            params={"bvid": bv},
-            headers=HEADERS,
-            timeout=15
-        )
-        data = r.json()
-        if data.get("code") == 0:
-            return data["data"]
-    except Exception as e:
-        print("获取视频信息失败:", e)
+    data = request_api(
+        "GET",
+        "https://api.bilibili.com/x/web-interface/view",
+        params={"bvid": bv},
+        headers=HEADERS,
+        timeout=15
+    )
+    if data.get("code") == 0:
+        return data["data"]
+    print("获取视频信息失败:", data)
     return None
 
 
 def get_favorite_info(media_id):
-    try:
-        r = requests.get(
-            "https://api.bilibili.com/x/v3/fav/folder/info",
-            params={"media_id": media_id},
-            headers=HEADERS,
-            timeout=15
-        )
-        return r.json()
-    except Exception as e:
-        return {"code": -999, "message": str(e)}
+    return request_api(
+        "GET",
+        "https://api.bilibili.com/x/v3/fav/folder/info",
+        params={"media_id": media_id},
+        headers=HEADERS,
+        timeout=15
+    )
 
 
 def resolve_favorite_name():
@@ -84,39 +121,33 @@ def resolve_favorite_name():
 
 
 def add_favorite(aid, fav_id):
-    try:
-        r = requests.post(
-            "https://api.bilibili.com/x/v3/fav/resource/deal",
-            data={
-                "rid": aid,
-                "type": 2,
-                "add_media_ids": fav_id,
-                "csrf": get_csrf()
-            },
-            headers=HEADERS,
-            timeout=15
-        )
-        return r.json()
-    except Exception as e:
-        return {"code": -999, "message": str(e)}
+    return request_api(
+        "POST",
+        "https://api.bilibili.com/x/v3/fav/resource/deal",
+        data={
+            "rid": aid,
+            "type": 2,
+            "add_media_ids": fav_id,
+            "csrf": get_csrf()
+        },
+        headers=HEADERS,
+        timeout=15
+    )
 
 
 def create_favorite(title):
-    try:
-        r = requests.post(
-            "https://api.bilibili.com/x/v3/fav/folder/add",
-            data={
-                "title": title,
-                "intro": "",
-                "privacy": 0,
-                "csrf": get_csrf()
-            },
-            headers=HEADERS,
-            timeout=15
-        )
-        return r.json()
-    except Exception as e:
-        return {"code": -999, "message": str(e)}
+    return request_api(
+        "POST",
+        "https://api.bilibili.com/x/v3/fav/folder/add",
+        data={
+            "title": title,
+            "intro": "",
+            "privacy": 0,
+            "csrf": get_csrf()
+        },
+        headers=HEADERS,
+        timeout=15
+    )
 
 
 def is_favorite_full(result):
