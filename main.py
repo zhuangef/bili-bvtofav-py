@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # ============================
-#  B站批量收藏工具 
+#  B站批量收藏工具
 # ============================
 
 import requests
@@ -8,7 +8,7 @@ import re
 import time
 import os
 
-from config import COOKIE, FAV_ID, SLEEP
+from config import COOKIE, FAV_ID, FAV_NAME, SLEEP
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X)",
@@ -17,8 +17,22 @@ HEADERS = {
 }
 
 
+FAVORITE_FULL_KEYWORDS = (
+    "收藏夹已满",
+    "收藏夹容量已达上限",
+    "容量已达上限",
+    "已达上限",
+    "空间不足",
+)
+
+
 def get_csrf():
     m = re.search(r"bili_jct=([^;]+)", COOKIE)
+    return m.group(1) if m else ""
+
+
+def get_user_id():
+    m = re.search(r"DedeUserID=([^;]+)", COOKIE)
     return m.group(1) if m else ""
 
 
@@ -43,14 +57,40 @@ def get_video_info(bv):
     return None
 
 
-def add_favorite(aid):
+def get_favorite_info(media_id):
+    try:
+        r = requests.get(
+            "https://api.bilibili.com/x/v3/fav/folder/info",
+            params={"media_id": media_id},
+            headers=HEADERS,
+            timeout=15
+        )
+        return r.json()
+    except Exception as e:
+        return {"code": -999, "message": str(e)}
+
+
+def resolve_favorite_name():
+    if FAV_NAME:
+        return FAV_NAME
+
+    result = get_favorite_info(FAV_ID)
+    if result.get("code") == 0:
+        title = result.get("data", {}).get("title")
+        if title:
+            return title
+
+    return str(FAV_ID)
+
+
+def add_favorite(aid, fav_id):
     try:
         r = requests.post(
             "https://api.bilibili.com/x/v3/fav/resource/deal",
             data={
                 "rid": aid,
                 "type": 2,
-                "add_media_ids": FAV_ID,
+                "add_media_ids": fav_id,
                 "csrf": get_csrf()
             },
             headers=HEADERS,
@@ -59,6 +99,37 @@ def add_favorite(aid):
         return r.json()
     except Exception as e:
         return {"code": -999, "message": str(e)}
+
+
+def create_favorite(title):
+    try:
+        r = requests.post(
+            "https://api.bilibili.com/x/v3/fav/folder/add",
+            data={
+                "title": title,
+                "intro": "",
+                "privacy": 0,
+                "csrf": get_csrf()
+            },
+            headers=HEADERS,
+            timeout=15
+        )
+        return r.json()
+    except Exception as e:
+        return {"code": -999, "message": str(e)}
+
+
+def is_favorite_full(result):
+    message = str(result.get("message", ""))
+    return any(keyword in message for keyword in FAVORITE_FULL_KEYWORDS)
+
+
+def extract_created_favorite_id(result):
+    data = result.get("data") or {}
+    for key in ("id", "media_id", "fid"):
+        if data.get(key):
+            return str(data[key])
+    return None
 
 
 def load_success():
@@ -82,6 +153,11 @@ def main():
 
     if not get_csrf():
         print("错误：Cookie缺少 bili_jct")
+        return
+
+
+    if not get_user_id():
+        print("错误：Cookie缺少 DedeUserID")
         return
 
 
@@ -109,6 +185,9 @@ def main():
     fail_count=0
     skip_count=0
     current=0
+    current_fav_id=str(FAV_ID)
+    base_fav_name=resolve_favorite_name()
+    next_fav_index=1
 
 
     for item in items:
@@ -134,6 +213,7 @@ def main():
                 bv
             )
         )
+        print("当前收藏夹:", current_fav_id)
 
 
         if bv in done:
@@ -182,8 +262,37 @@ def main():
 
 
         result=add_favorite(
-            info["aid"]
+            info["aid"],
+            current_fav_id
         )
+
+        if is_favorite_full(result):
+            while True:
+                new_fav_name = "%s%d" % (base_fav_name, next_fav_index)
+                print("收藏夹已满，正在新建收藏夹:", new_fav_name)
+                create_result = create_favorite(new_fav_name)
+                new_fav_id = extract_created_favorite_id(create_result)
+
+                if new_fav_id:
+                    current_fav_id = new_fav_id
+                    next_fav_index += 1
+                    print("新收藏夹创建成功:", new_fav_name, current_fav_id)
+                    result=add_favorite(
+                        info["aid"],
+                        current_fav_id
+                    )
+                    break
+
+                next_fav_index += 1
+                if create_result.get("code") == -101:
+                    break
+                if next_fav_index > 1000:
+                    create_result["message"] = "新建收藏夹编号已超过1000，停止重试"
+                    break
+                print("新收藏夹创建失败，尝试下一个编号:", create_result)
+
+            if not new_fav_id:
+                result = create_result
 
 
         code=result.get(
